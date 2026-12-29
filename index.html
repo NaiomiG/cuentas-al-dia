@@ -813,7 +813,7 @@ function instances(from,to){
 
 /* ===== registrar pagos ===== */
 const cardOf=id=>S.cards.find(c=>c.id===id);
-function payInst(i,{monto,fecha,noCash,cuenta}){
+function payInst(i,{monto,fecha,noCash,cuenta,via:desde}){
   if(S.paid[i.key])return null;
   const sign=i.tipo==='ingreso'?1:-1,rec={monto,fecha,mov:uid(),noCash:!!noCash};
   let metodo='cuenta';
@@ -830,6 +830,9 @@ function payInst(i,{monto,fecha,noCash,cuenta}){
   if(rec.cuenta)mv.cuenta=rec.cuenta;
   if(it&&(it.paypal||(ac&&ac.tipo==='paypal')))mv.paypal=true;
   if(it&&it.tipo==='egreso'&&RUBRO_GRUPO[it.grupo])mv.rubro=RUBRO_GRUPO[it.grupo];
+  /* el dinero venía de otra cuenta: se guarda también ese paso */
+  const de=desde===undefined?(it&&it.tipo==='egreso'&&!cuenta?it.via:''):desde,va=de&&rec.cuenta&&de!==rec.cuenta?acc(de):null,vb=va&&acc(rec.cuenta);
+  if(va&&vb&&i.tipo!=='ingreso'){const t={id:uid(),fecha,tipo:'transfer',monto,desc:`${va.nombre} → ${vb.nombre}`,cat:'Transferencia',metodo:'cuenta',from:va.id,to:vb.id,manual:true,puente:mv.id};mv.puente=rec.puente=t.id;moveCash(-monto,va.id);moveCash(monto,vb.id);S.movs.unshift(t)}
   S.movs.unshift(mv);
   S.paid[i.key]=rec;
   return rec;
@@ -841,6 +844,7 @@ function undoInst(key){
   if(rec.viaCard){const c=cardOf(rec.viaCard);if(c)c.balance=Math.max(0,c.balance-rec.monto)}
   else if(!rec.noCash)moveCash(-sign*rec.monto,rec.cuenta);
   S.movs=S.movs.filter(x=>x.id!==rec.mov);
+  const par=rec.puente&&S.movs.find(x=>x.id===rec.puente);if(par){movRevert(par);S.movs=S.movs.filter(x=>x!==par)}
   if(rec.prev){const c=cardOf(key.split(':')[1]);if(c){c.balance=rec.prev.balance;c.statement=rec.prev.statement;c.minimo=rec.prev.minimo;if('minMsi' in rec.prev)c.minMsi=rec.prev.minMsi;(rec.msi||[]).forEach(id=>{const p=(c.msi||[]).find(p=>p.id===id);if(p)p.remaining++})}}
   S.grupos.forEach(g=>{g.gastos=g.gastos.filter(x=>x.srcKey!==key)});
   delete S.paid[key];
@@ -1075,7 +1079,9 @@ function delMov(id){
   const m=S.movs.find(x=>x.id===id);if(!m||!(m.manual||m.fuente==='estado'))return;
   movRevert(m);const cAj=m.ajuste?cardOf(m.metodo):null;if(cAj&&m.fecha>=((cAj.ancla||{}).corte||'9'))reAnclar(cAj);
   if(m.msiId&&m.tipo==='egreso'&&m.metodo!=='cuenta'&&m.fuente!=='estado'){const c=cardOf(m.metodo);if(c&&c.msi)c.msi=c.msi.filter(p=>p.id!==m.msiId)}
-  S.movs=S.movs.filter(x=>x.id!==id);commit('Movimiento eliminado');
+  /* los dos pasos van juntos: si quitas uno, se quita el otro */
+  const par=m.puente&&S.movs.find(x=>x.id===m.puente);if(par){movRevert(par);S.movs=S.movs.filter(x=>x!==par)}
+  S.movs=S.movs.filter(x=>x.id!==id);commit(par?'Se quitaron los dos pasos':'Movimiento eliminado');
 }
 function askPay(i){
   const isIn=i.tipo==='ingreso',dom=i.kind==='item'&&i.ref.domiciliado&&!isIn;
@@ -1083,7 +1089,7 @@ function askPay(i){
   const showC=accsV().length>1&&!(i.kind==='item'&&i.tipo==='egreso'&&isCardMedio(i.ref.medio));
   const cd=i.kind==='card'?i.ref:null;
   const pres=cd?[['st',+cd.statement>0&&!i.est?'Para no generar intereses':null,+cd.statement],['mi',!i.est?'Pago mínimo':null,+cd.minimo],['mm',!i.est&&+cd.minMsi>+cd.minimo?'Mínimo + mensualidades':null,+cd.minMsi],['tot','Saldo total',+cd.balance]].filter(x=>x[1]&&x[2]>0):[];
-  const v={monto:cd?planMonto(i):i.amount,fecha:todayISO(),grupoId:'',nada:'',cuenta:defC||'',cuota:pres.length?'otro':''};
+  const v={monto:cd?planMonto(i):i.amount,fecha:todayISO(),grupoId:'',nada:'',cuenta:defC||'',via:(i.kind==='item'&&!isIn&&i.ref.via)||'',cuota:pres.length?'otro':''};
   const canShare=i.kind==='item'&&i.tipo==='egreso'&&S.grupos.length>0;
   openForm({title:isIn?`Recibí: ${i.name}`:dom?`Ya se cobró: ${i.name}`:`Pagar: ${i.name}`,vals:v,saveLabel:isIn?'Registrar ingreso':'Registrar pago',
     note:i.est?'El monto es un estimado. Pon el real.':'Si el monto cambió, corrígelo antes de guardar.',
@@ -1093,12 +1099,14 @@ function askPay(i){
       ...(pres.length?[{k:'cuota',label:'¿Cuánto vas a pagar?',type:'select',full:1,dep:1,opts:[...pres.map(x=>[x[0],`${x[1]} · ${fmt(x[2])}`]),['otro','Otro monto']]}]:[]),
       {k:'monto',label:'Monto real',type:'number',hint:(cd&&!i.est&&+cd.statement>0&&num(v.monto)>0&&num(v.monto)<+cd.statement-0.005)?`Pagas ${fmt(+cd.statement-num(v.monto))} menos que el pago para no generar intereses: ese resto sí genera intereses${+cd.tasa>0?` (unos ${fmt((+cd.statement-num(v.monto))*(+cd.tasa)/100/12*1.16)} al mes con IVA)`:''}.`:undefined},
       {k:'fecha',label:'Fecha',type:'date'},
-      ...(showC?[{k:'cuenta',label:isIn?'¿A dónde llegó?':'Pagado desde',type:'select',opts:destOpts(),full:1}]:[]),
+      ...(showC?[{k:'cuenta',label:isIn?'¿A dónde llegó?':'Pagado desde',type:'select',opts:destOpts(),full:1,dep:1}]:[]),
+      ...(showC&&!isIn&&viaOpts(v.cuenta).length?[{k:'via',label:'¿Lo pasaste antes de otra cuenta?',type:'select',full:1,dep:1,opts:[['','No, ya estaba ahí'],...viaOpts(v.cuenta).map(a=>[a.id,'Sí, desde '+a.nombre])],hint:v.via&&v.via!==v.cuenta?'Se guardan los dos pasos, para que coincidan con ambos estados de cuenta.':undefined}]:[]),
       ...(canShare?[{k:'grupoId',label:'¿Se divide con alguien?',type:'select',full:1,opts:[['','No, es solo mío'],...S.grupos.map(g=>[g.id,'Sí, con '+g.nombre+' (partes iguales)'])],hint:'Crea el gasto en ese grupo para que te lo paguen.'}]:[])]},
     save:v=>{
       const monto=num(v.monto);if(!(monto>0))return 'El monto debe ser mayor a 0.';
       const f=v.fecha||todayISO();
-      const rec=payInst(i,{monto,fecha:f,cuenta:showC?v.cuenta:undefined});
+      const rec=payInst(i,{monto,fecha:f,cuenta:showC?v.cuenta:undefined,via:showC&&!isIn&&v.via!==v.cuenta?v.via||'':undefined});
+      if(rec&&i.kind==='item'&&!isIn&&showC){if(rec.puente){i.ref.via=v.via;i.ref.medio=v.cuenta}else delete i.ref.via}/* la próxima vez repite la ruta */
       if(rec&&v.grupoId)compartirPago(i,rec,monto,f,v.grupoId);
       commit(isIn?'Ingreso registrado':'Pago registrado');}});
 }
@@ -1161,8 +1169,21 @@ function qaRubros(){
   const sel=QA.rubro||qaRubroAuto();
   return `<div class="qchips" role="group" aria-label="Rubro">${RUBROS.map(r=>`<button type="button" class="qchip" data-a="qaRubro" data-v="${esc(r)}" aria-pressed="${sel===r}">${esc(r)}</button>`).join('')}</div>${!QA.rubro&&sel?`<small class="muted">Lo puse en “${esc(sel)}” por el nombre. Toca otro para cambiarlo.</small>`:''}`;
 }
+/* el dinero salió de una cuenta pero venía de otra (ej. Finsus → Banamex → persona):
+   se guardan los dos pasos para que cada uno coincida con el estado de su banco */
+const viaOpts=id=>{const c=acc(id);return !c||c.tipo==='efectivo'?[]:accsV().filter(a=>isLiquid(a)&&a.tipo!=='efectivo'&&a.id!==id)};
+const qaViaOpts=()=>viaOpts(QA.metodo);
+function qaVia(){
+  const a=acc(QA.metodo);if(isCardMedio(QA.metodo)||!a||a.tipo==='efectivo')return '';
+  const o=qaViaOpts();if(!o.length)return '';
+  const v=o.find(x=>x.id===QA.via);if(!v)QA.via='';
+  return `<label class="qlab" for="qa_via">¿Lo pasaste antes de otra cuenta?</label>
+    <select id="qa_via" data-qa="via" style="width:100%"><option value="">No, ya estaba ahí</option>${o.map(x=>`<option value="${esc(x.id)}" ${QA.via===x.id?'selected':''}>Sí, desde ${esc(x.nombre)}</option>`).join('')}</select>${v?`<small class="muted" style="display:block;margin-top:8px">Se guardan dos movimientos: ${esc(v.nombre)} → ${esc(a.nombre)}, y el gasto. Así coinciden con los dos estados de cuenta y no se repiten.</small>`:''}`;
+}
+/* si ya anotaste lo mismo antes, repite la ruta */
+function qaRuta(){const d=_nn(QA.desc),m=d&&(S.movs||[]).find(x=>x.puente&&x.tipo==='egreso'&&_nn(x.desc)===d),t=m&&S.movs.find(x=>x.id===m.puente);if(t&&acc(m.cuenta)&&acc(t.from)){QA.metodo=m.cuenta;QA.via=t.from}}
 function quickAdd(pre){
-  QA={monto:'',desc:'',rubro:null,metodo:ultMedio(),...(pre||{})};
+  QA={monto:'',desc:'',rubro:null,via:'',metodo:ultMedio(),...(pre||{})};
   renderQA();
   setTimeout(()=>{const x=document.getElementById('qa_monto');if(x)x.focus()},30);
 }
@@ -1181,11 +1202,13 @@ function renderQA(){
     <div id="qa_rub" style="margin-top:16px">${qaRubros()}</div>
     <label class="qlab" for="qa_metodo">Con qué pagaste</label>
     <select id="qa_metodo" data-qa="metodo" style="width:100%">${medioOpts().map(([v,l])=>`<option value="${esc(v)}" ${String(QA.metodo)===String(v)?'selected':''}>${esc(l)}</option>`).join('')}</select>
+    <div id="qa_viab">${qaVia()}</div>
     <p class="err" id="qa_err" role="alert" hidden></p>
     <div class="sheet-f"><button type="button" class="btn ghost sm" data-a="qaMas">Más detalles</button><button class="btn" type="submit">Guardar gasto</button></div>
   </form></div>`;
 }
 function qaToForm(){
+  if(QA.via&&!isCardMedio(QA.metodo)){const e=document.getElementById('qa_err');if(e){e.textContent='Como pasó por dos cuentas, guárdalo desde aquí.';e.hidden=false}return}
   const rubro=QA.rubro||qaRubroAuto()||'';const pre={monto:QA.monto,desc:QA.desc,rubro,metodo:QA.metodo,cat:BASICOS.includes(rubro)?'Needs':LUJOS.includes(rubro)?'Wants':'Needs'};
   closeModal();editMov(pre);
 }
@@ -1197,9 +1220,12 @@ function qaSave(){
   const rubro=QA.rubro||qaRubroAuto()||'Otros',card=isCardMedio(QA.metodo);
   S.ultMedio=QA.metodo;
   const m={id:uid(),fecha:todayISO(),tipo:'egreso',monto,desc,cat:LUJOS.includes(rubro)?'Wants':'Needs',rubro,metodo:card?QA.metodo:'cuenta',manual:true};
-  if(!card){m.cuenta=moveCash(-m.monto,QA.metodo);const a=acc(m.cuenta);if(a&&a.tipo==='paypal')m.paypal=true}
+  if(!card){
+    const v=QA.via&&QA.via!==QA.metodo?acc(QA.via):null,d=acc(QA.metodo);
+    if(v&&d){const t={id:uid(),fecha:m.fecha,tipo:'transfer',monto,desc:`${v.nombre} → ${d.nombre}`,cat:'Transferencia',metodo:'cuenta',from:v.id,to:d.id,manual:true,puente:m.id};m.puente=t.id;moveCash(-monto,v.id);moveCash(monto,d.id);S.movs.unshift(t)}
+    m.cuenta=moveCash(-m.monto,QA.metodo);const a=acc(m.cuenta);if(a&&a.tipo==='paypal')m.paypal=true}
   else{const c=cardOf(QA.metodo);c.balance=r2((+c.balance||0)+m.monto)}
-  S.movs.unshift(m);closeModal();commit('Gasto anotado');
+  S.movs.unshift(m);closeModal();commit(m.puente?'Anotado con los dos pasos':'Gasto anotado');
 }
 
 function chart(pts,h){
@@ -5072,7 +5098,7 @@ const A={
   snUndo:()=>{if(SN){undoInst(SN.key);SN=null;$('#toast').innerHTML='';commit('Pago deshecho')}},
   snShare:()=>snShare(),
   add:()=>{const t=ui.tab;if(t==='pagos')editItem();else if(t==='tarjetas')tarjetaMenu();else if(t==='ahorro')editCuenta(null,'ahorro');else if(t==='mov')editMov();else if(t==='metas')editMeta();else if(t==='grupos')ui.grupo?editGasto(ui.grupo):editGrupo();else if(t==='hoy')quickAdd();else addMenu()},
-  qaGasto:()=>{},qaRubro:b=>{if(!QA)return;QA.rubro=QA.rubro===b.dataset.v?null:b.dataset.v;const r=document.getElementById('qa_rub');if(r)r.innerHTML=qaRubros()},qaSug:b=>{if(!QA)return;QA.desc=b.dataset.v;QA.rubro=null;renderQA();const x=document.getElementById('qa_monto');if(x)x.focus()},qaMas:()=>qaToForm(),
+  qaGasto:()=>{},qaRubro:b=>{if(!QA)return;QA.rubro=QA.rubro===b.dataset.v?null:b.dataset.v;const r=document.getElementById('qa_rub');if(r)r.innerHTML=qaRubros()},qaSug:b=>{if(!QA)return;QA.desc=b.dataset.v;QA.rubro=null;qaRuta();renderQA();const x=document.getElementById('qa_monto');if(x)x.focus()},qaMas:()=>qaToForm(),
   menuPago:()=>{closeModal();editItem(null,'egreso')},menuIngreso:()=>{closeModal();editItem(null,'ingreso')},menuGasto:()=>{closeModal();editMov()},menuCompartido:()=>{closeModal();menuCompartido()},pickGrupo:b=>{closeModal();editGasto(b.dataset.id)},menuEfectivo:()=>efectivoMenu(),efAgregar:()=>{closeModal();editEfectivoIn()},efSacar:()=>{closeModal();efSacar()},efGasto:()=>{closeModal();efGasto()},efCuadrar:()=>{closeModal();cuadrarEfectivo()},
   undo:el=>{undoInst(el.dataset.k);$('#toast').innerHTML='';commit('Pago deshecho')},
   editinst:el=>{const i=IM[el.dataset.k];if(!i)return;i.kind==='item'?editItem(i.ref.id):editCard(i.ref.id)},
@@ -5175,7 +5201,7 @@ document.addEventListener('input',e=>{
   const el=e.target;
   if(el.dataset.ob&&OB){obSet(el.dataset.ob,el.value);return}
   if(el.dataset.msg){ui.msgDraft=ui.msgDraft||{};ui.msgDraft[el.dataset.msg]=el.value;return}
-  if(el.dataset.qa&&QA){QA[el.dataset.qa]=el.value;if(el.dataset.qa==='desc'&&!QA.rubro){const r=document.getElementById('qa_rub');if(r)r.innerHTML=qaRubros()}return}
+  if(el.dataset.qa&&QA){QA[el.dataset.qa]=el.value;if(el.dataset.qa==='metodo'||el.dataset.qa==='via'){const b=document.getElementById('qa_viab');if(b){b.innerHTML=qaVia();if(el.dataset.qa==='via'){const x=document.getElementById('qa_via');if(x)x.focus()}}}if(el.dataset.qa==='desc'&&!QA.rubro){const r=document.getElementById('qa_rub');if(r)r.innerHTML=qaRubros()}return}
   if(el.dataset.f&&M){M.vals[el.dataset.f]=el.type==='checkbox'?el.checked:el.value;if(el.dataset.f==='c1'||el.dataset.f==='c2'){const pv=document.getElementById('cprev');if(pv){const a=M.vals.c1,b=M.vals.c2;pv.style.setProperty('--c1',a);pv.style.setProperty('--c2',b);pv.style.setProperty('--ct',isLight(a,b)?'#1B1B1B':'#fff');pv.classList.toggle('lt',isLight(a,b))}}return}
   if(el.dataset.r&&ST&&el.dataset.rf==='desc'){const r=ST.rows.find(x=>x.id===el.dataset.r);if(r)r.desc=el.value;return}
   if(el.dataset.wl==='text'&&WL){WL.text=el.value;return}
