@@ -596,6 +596,8 @@ main .dleg{min-width:0;gap:0}main .dleg button{all:unset;box-sizing:border-box;c
 .grb{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px 1fr;column-gap:16px;align-items:center;width:100%;padding-block:12px;transition:transform .35s var(--res)}.grb:active{transform:scale(.98)}.grb:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}.grb small{display:block;font-size:var(--t4);line-height:var(--l4);color:var(--muted)}.grb .gb{display:block}
 .gm p{margin:0;color:var(--muted)}.gm .chips{margin-top:12px}.gt1{margin:4px 0 16px}.gt1>b{font:600 var(--t2)/var(--l2) var(--f-display)}.gt1 .sube{color:var(--bad);font-weight:600}.gt1 .baja{color:var(--good);font-weight:600}
 .gr{display:grid;grid-template-columns:40px 1fr;column-gap:16px;align-items:center;padding-block:8px}.gl{display:flex;justify-content:space-between;gap:16px}.gl span{min-width:0;overflow-wrap:anywhere}.gl b{font-weight:600}.gb{height:4px;border-radius:4px;background:var(--surface2);margin-top:4px;overflow:hidden}.gb i{display:block;height:100%;border-radius:4px;transform-origin:left}.enter .gb i{animation:grow .7s var(--sua) both}
+.mes{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:var(--t4);line-height:var(--l4);color:var(--muted)}.mno{color:var(--bad);font-weight:600}.mvi{color:var(--good);font-weight:600}.mavi{padding:16px;margin:8px 0 16px;border-radius:24px;background:var(--float);border:1px solid var(--edge);box-shadow:var(--sh1)}main .mavi>p{margin:0;padding:0}.mavi .btn{margin-top:12px}
+.cg{display:grid;grid-template-columns:40px 1fr auto;column-gap:16px;align-items:center;padding-block:12px}.cg+.cg{border-top:1px solid var(--line)}.cg>b{font-weight:600}.cg>b.in{color:var(--good)}.cg .chips{grid-column:2/-1;margin-top:8px}.cg .rsub{white-space:normal}.cg .bad{color:var(--bad);font-weight:600}.cg .war{color:var(--warn);font-weight:600}
 .nota.pln{grid-template-columns:1fr 20px;font-weight:600}.nota.pln svg{transition:transform .35s var(--res)}.nota.pln[aria-expanded=true] svg{transform:rotate(90deg)}.phist{padding-top:8px}
 .nota{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:8px 1fr 20px;column-gap:16px;align-items:center;width:100%;padding-block:12px}.nota+.nota{border-top:1px solid var(--line)}.nota i{width:8px;height:8px;border-radius:50%;background:var(--warn)}.nota.bad i{background:var(--bad)}.nota svg{width:18px;height:18px;stroke:var(--muted);fill:none;stroke-width:1.8}.nota:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}
 .tr{padding-block:16px}.tr+.tr{border-top:1px solid var(--line)}.trm{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px 1fr auto;column-gap:16px;align-items:center;width:100%}.trm:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}
@@ -1416,6 +1418,39 @@ function eventsWith(g,mid){
   return ev;
 }
 const balanceWith=(g,mid)=>{const e=eventsWith(g,mid);return e.length?e[e.length-1].run:0};
+/* lo pendiente con cada persona, de qué gastos viene y para cuándo. Los pagos cubren primero lo más viejo */
+function deudasG(){
+  const o=[];
+  S.grupos.forEach(g=>g.miembros.forEach(m=>{
+    const b=r2(balanceWith(g,m.id));if(Math.abs(b)<.01)return;const debo=b<0;let q=Math.abs(b);const L=[];
+    g.gastos.filter(x=>debo?x.pagador===m.id&&(x.partes.yo||0)>0:x.pagador==='yo'&&(x.partes[m.id]||0)>0).sort((x,y)=>x.fecha<y.fecha?1:x.fecha>y.fecha?-1:0).forEach(x=>{if(q>.005){L.push(x);q-=debo?x.partes.yo:x.partes[m.id]}});
+    const f=L.map(x=>x.limite).filter(Boolean).sort();
+    o.push({g,m,debo,monto:Math.abs(b),L,due:f[0]||'',desde:L.length?L[L.length-1].fecha:''})}));
+  return o.sort((a,b)=>a.debo!==b.debo?(a.debo?-1:1):(a.due||'9')<(b.due||'9')?-1:(a.due||'9')>(b.due||'9')?1:b.monto-a.monto);
+}
+/* lo que debes con fecha cuenta como un pago más */
+const pagosG=()=>deudasG().filter(d=>d.debo&&d.due).map(d=>({key:'gd:'+d.g.id+':'+d.m.id,kind:'grupo',ref:{id:'gd:'+d.g.id+':'+d.m.id},d,date:d.due,name:'A '+d.m.nombre,amount:d.monto,tipo:'egreso'}));
+const PLAZOS=[['','Sin fecha'],['7','En una semana'],['15','En 15 días'],['fm','A fin de mes'],['otra','Elegir fecha']];
+const plazoFecha=(p,f,d)=>p==='7'?addDays(f,7):p==='15'?addDays(f,15):p==='fm'?(()=>{const q=parse(f),z=clampDay(q.y,q.m,31);return z>f?z:addDays(f,30)})():p==='otra'?(d||''):'';
+function fechaG(gid,mid){
+  const d=deudasG().find(x=>x.g.id===gid&&x.m.id===mid);if(!d||!d.L.length)return;
+  openForm({title:'Fecha límite',noFocus:true,vals:{plazo:d.due?'otra':'7',limite:d.due||addDays(todayISO(),7)},saveLabel:'Guardar',
+    note:`${d.debo?`Le debes ${fmt(d.monto)} a ${d.m.nombre}`:`${d.m.nombre} te debe ${fmt(d.monto)}`}.${d.g.cloud?' La fecha también se ve en el grupo.':''}`,
+    fields:v=>[{k:'plazo',label:'¿Para cuándo?',type:'select',opts:PLAZOS,dep:1,full:1},...(v.plazo==='otra'?[{k:'limite',label:'Fecha',type:'date'}]:[])],
+    save:v=>{if(v.plazo==='otra'&&!v.limite)return 'Elige la fecha.';const f=plazoFecha(v.plazo,todayISO(),v.limite);d.L.forEach(x=>{x.limite=f;if(x.vals){x.vals.plazo=f?'otra':'';x.vals.limite=f}});commit(f?'Quedó para el '+dshort(f):'Sin fecha límite')}});
+}
+const avG=(id,n)=>`<span class="mk" style="background:${colG(id)};color:#fff" aria-hidden="true">${esc(String(n||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase())}</span>`;
+const colG=id=>['#6B5CA5','#B4532A','#3A6E9E','#A3527A','#66752A','#2F6F6A'][[...String(id)].reduce((a,c)=>a+c.charCodeAt(0),0)%6];
+function cuandoG(d){
+  const t=todayISO(),n=d.due?dnum(d.due)-dnum(t):0;
+  if(d.due)return n<0?`<span class="${d.debo?'bad':'sub'}">venció el ${dshort(d.due)}</span>`:n===0?'<span class="bad">vence hoy</span>':n===1?'<span class="war">vence mañana</span>':`<span${n<=3?' class="war"':''}>vence el ${dshort(d.due)}</span>`;
+  const k=d.desde?dnum(t)-dnum(d.desde):0;return k>1?`desde hace ${k} días`:'reciente';
+}
+function compartidosHTML(){
+  if(!S.grupos.length)return'';
+  const D=deudasG(),u=unreadMsgs(),deb=r2(D.filter(d=>d.debo).reduce((a,d)=>a+d.monto,0)),te=r2(D.filter(d=>!d.debo).reduce((a,d)=>a+d.monto,0));
+  return `<section class="lista comp"><h2>Compartidos<small>${[deb?`debes ${fmt0(deb)}`:'',te?`te deben ${fmt0(te)}`:''].filter(Boolean).join(' · ')||'todo saldado'}</small></h2>${D.slice(0,4).map(d=>`<div class="cg">${avG(d.m.id,d.m.nombre)}<button class="rmain" data-a="gVer" data-g="${d.g.id}"><div class="rname">${d.debo?`Le debes a ${esc(d.m.nombre)}`:`${esc(d.m.nombre)} te debe`}</div><div class="rsub">${esc(d.g.nombre)} · ${cuandoG(d)}</div></button><b class="n ${d.debo?'':'in'}">${fmt0(d.monto)}</b><div class="chips"><button class="btn sm${d.debo?'':' ghost'}" data-a="${d.debo?'gSaldar':'gRec'}" data-g="${d.g.id}" data-m="${d.m.id}">${d.debo?'Pagar':'Recordar'}</button>${d.L.length?`<button class="btn ghost sm" data-a="gFecha" data-g="${d.g.id}" data-m="${d.m.id}">${d.due?'Cambiar fecha':'Poner fecha'}</button>`:''}</div></div>`).join('')}<button class="link more" data-a="tab" data-v="grupos">${u?msgNuevosTxt(u)+' en tus grupos':'Ver los grupos'}</button></section>`;
+}
 function groupTotals(){
   let owed=0,owe=0;
   S.grupos.forEach(g=>g.miembros.forEach(m=>{const b=balanceWith(g,m.id);if(b>0)owed+=b;else owe-=b}));
@@ -1470,12 +1505,15 @@ function editGasto(gid,xid){
   if(x&&x.vals)v={...x.vals};
   else if(x){v={desc:x.desc,monto:x.monto,fecha:x.fecha,pagador:x.pagador,reparto:'exacto',descontar:false,miparte:!!x.movId,cat:'Wants',medio:x.pmedio||ultMedio()};ms.forEach(m=>v['x_'+m.id]=x.partes[m.id]||0)}
   else{v={desc:'',monto:'',fecha:todayISO(),pagador:'yo',reparto:'igual',descontar:true,miparte:true,cat:'Wants',medio:ultMedio()};ms.forEach(m=>{v['p_'+m.id]=true;v['x_'+m.id]=''})}
+  if(x){v.plazo=x.limite?'otra':'';v.limite=x.limite||''}else{v.plazo=g.plazo||'';v.limite=''}
   openForm({title:x?'Editar gasto':'Gasto compartido',vals:v,del:!!x,saveLabel:x?'Guardar':'Registrar gasto',
     fields:v=>[
       {k:'desc',label:'¿Qué fue?',ph:'Comida, luz, Uber…'},
       {k:'monto',label:'Total',type:'number'},
       {k:'fecha',label:'Fecha',type:'date'},
       {k:'pagador',label:'Quién pagó',type:'select',opts:ms.map(m=>[m.id,m.id==='yo'?'Yo':m.nombre]),dep:1},
+      {k:'plazo',label:'¿Para cuándo se paga?',type:'select',opts:PLAZOS,dep:1,hint:'Lo ven todos en el grupo.'},
+      ...(v.plazo==='otra'?[{k:'limite',label:'Fecha límite',type:'date'}]:[]),
       {k:'reparto',label:'Cómo se divide',type:'select',full:1,opts:[['igual','En partes iguales entre quienes marque'],['exacto','Con montos distintos']],dep:1},
       ...(v.reparto==='igual'?ms.map(m=>({k:'p_'+m.id,label:`Participa ${m.id==='yo'?'(yo)':m.nombre}`,type:'check'})):ms.map(m=>({k:'x_'+m.id,label:`Le toca a ${m.id==='yo'?'mí':m.nombre}`,type:'number'}))),
       ...(v.pagador==='yo'?[{k:'medio',label:'Con qué pagaste',type:'select',full:1,opts:medioOpts()},{k:'descontar',label:'Ya salió de mi saldo o se cargó a la tarjeta',type:'check',hint:'Resta el total de esa cuenta, o lo suma a lo que debes en la tarjeta.'}]:[]),
@@ -1495,14 +1533,17 @@ function editGasto(gid,xid){
         const sum=Object.values(partes).reduce((s,a)=>s+a,0);
         if(Math.abs(sum-monto)>0.009)return `Los montos suman ${fmt(sum)} y el total es ${fmt(monto)}. Ajusta la diferencia de ${fmt(monto-sum)}.`;
       }
-      const f=v.fecha||todayISO();
+      const f=v.fecha||todayISO(),limite=plazoFecha(v.plazo,f,v.limite);
+      if(v.plazo==='otra'&&!limite)return 'Elige la fecha límite.';
+      if(limite&&limite<f)return 'La fecha límite no puede ser antes del gasto.';
+      if(!x)g.plazo=v.plazo==='otra'?'':v.plazo;
       if(v.pagador==='yo'&&v.medio)S.ultMedio=v.medio;
       if(!x&&!v._force){
         const dup=g.gastos.find(y=>Math.abs(y.monto-monto)<0.01&&Math.abs(dnum(y.fecha)-dnum(f))<=1);
         if(dup){v._force=true;return `Ya registraste ${fmt(dup.monto)} el ${dshort(dup.fecha)} (${dup.desc}). Si es otro gasto, toca Registrar gasto otra vez.`}
       }
-      if(x){revertGasto(x);Object.assign(x,{desc:v.desc.trim(),monto,fecha:f,pagador:v.pagador,partes,vals:{...v,_force:undefined}});applyGasto(g,x,v)}
-      else{const nx={id:uid(),fecha:f,desc:v.desc.trim(),monto,pagador:v.pagador,partes,cashDelta:0,movId:null,vals:{...v,_force:undefined}};applyGasto(g,nx,v);g.gastos.unshift(nx)}
+      if(x){revertGasto(x);Object.assign(x,{desc:v.desc.trim(),monto,limite,fecha:f,pagador:v.pagador,partes,vals:{...v,_force:undefined}});applyGasto(g,x,v)}
+      else{const nx={id:uid(),fecha:f,desc:v.desc.trim(),monto,limite,pagador:v.pagador,partes,cashDelta:0,movId:null,vals:{...v,_force:undefined}};applyGasto(g,nx,v);g.gastos.unshift(nx)}
       commit('Gasto guardado');},
     onDel:()=>{revertGasto(x);g.gastos=g.gastos.filter(y=>y.id!==xid);commit('Gasto eliminado')}});
 }
@@ -1585,7 +1626,7 @@ async function token(){
   const r=await jpost('https://securetoken.googleapis.com/v1/token?key='+CFG.apiKey,'grant_type=refresh_token&refresh_token='+encodeURIComponent(AU.refreshToken),true);
   if(!r.ok){
     const code=String((r.json.error||{}).message||'');
-    if(/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_NOT_FOUND|USER_DISABLED/.test(code)){signOut();throw new Error('sesion vencida')}
+    if(/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_NOT_FOUND|USER_DISABLED/.test(code)){const em=AU.email;signOut();try{localStorage.setItem('cuentas-al-dia-correo',em||'')}catch(e){}if(S&&!M)setTimeout(render,0);throw new Error('sesion vencida')}
     throw new Error('red');
   }
   AU.idToken=r.json.id_token;AU.refreshToken=r.json.refresh_token||AU.refreshToken;AU.exp=Date.now()+(+r.json.expires_in||3600)*1000;saveAU();
@@ -1621,8 +1662,9 @@ const CODE_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode=()=>{const a=new Uint8Array(10);crypto.getRandomValues(a);return Array.from(a,x=>CODE_ABC[x%CODE_ABC.length]).join('')};
 const cleanCode=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const showCode=c=>c.slice(0,5)+'-'+c.slice(5);
-async function getGroup(gid){
+async function getGroup(gid,otra){
   const r=await fs('GET','/groups/'+gid);
+  if(r.status===403&&!otra&&await joinGroupRemote(gid).catch(()=>false))return getGroup(gid,true);
   if(r.status===404||r.status===403)return null;
   if(!r.ok)throw new Error('fs '+r.status);
   const f=r.json.fields||{};
@@ -1636,7 +1678,7 @@ async function joinGroupRemote(gid){
   return r.ok;
 }
 const stable=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,x)=>(a[x]=v[x],a),{}):v);
-const SHF={g:['id','fecha','desc','monto','pagador','partes'],p:['id','fecha','de','a','monto','nota'],c:['id','miembro','concepto','monto','dia','desde'],m:['id','nombre','monto','fecha'],a:['id','meta','miembro','fecha','monto'],x:['id','autor','para','texto','ts','ref','refTxt']};
+const SHF={g:['id','fecha','desc','monto','pagador','partes','limite'],p:['id','fecha','de','a','monto','nota'],c:['id','miembro','concepto','monto','dia','desde'],m:['id','nombre','monto','fecha'],a:['id','meta','miembro','fecha','monto'],x:['id','autor','para','texto','ts','ref','refTxt']};
 const COLL={g:'gastos',p:'pagos',c:'cargos',m:'metas',a:'aportes',x:'mensajes'};
 function mapIds(k,x,f){
   const o={};SHF[k].forEach(n=>o[n]=x[n]);
@@ -1673,12 +1715,15 @@ async function syncGroup(g){
         const ro=R[k][id],i=arr.findIndex(x=>x.id===id);
         if(ro.del){if(i>=0){if(k==='g')revertGasto(arr[i]);if(k==='p')revertPago(arr[i]);if(k==='a')revertAporte(arr[i]);arr.splice(i,1);touched=true}delete last[id];return}
         const loc=fromSh(c,k,ro);
-        if(i<0){arr.push(k==='g'?{...loc,cashDelta:0,movId:null,vals:null}:k==='p'?{...loc,cashDelta:0,movId:null}:loc);touched=true}
+        if(i<0){if(k==='x'&&loc.autor!=='yo')loc.nv=1;arr.push(k==='g'?{...loc,cashDelta:0,movId:null,vals:null}:k==='p'?{...loc,cashDelta:0,movId:null}:loc);touched=true}
         else if(stable(toSh(c,k,arr[i]))!==stable(mapIds(k,ro,x=>x))){Object.assign(arr[i],loc);if(k==='g')arr[i].vals=null;touched=true}
         last[id]=stable(toSh(c,k,arr.find(x=>x.id===id)));
       });
     }
     /* personas y datos del grupo */
+    /* quién ya entró de verdad y hasta dónde ha leído cada quien */
+    R.j=R.j||{};R.vis=R.vis||{};if(!R.j[c.me])R.j[c.me]=AU.uid;if((g.visto||0)>(R.vis[c.me]||0))R.vis[c.me]=g.visto;
+    c.otra=R.j[c.me]!==AU.uid;c.n=r.members.length;c.dentro=Object.keys(R.j);c.vis={...R.vis};
     R.names[c.me]=S.nombre||R.names[c.me]||'Yo';
     g.miembros.forEach(m=>{if(!R.names[m.id])R.names[m.id]=m.nombre});
     if(c.owner){R.n=g.nombre;R.t=g.tipo;R.owner=c.me}
@@ -1697,16 +1742,20 @@ async function syncGroup(g){
   }
   throw new Error('conflicto');
 }
-let syncing=false;
+let syncing=false,otraVez=false;
 async function syncAll(){
-  if(!cloudOn()||!S||syncing)return;
+  if(!cloudOn()||!S)return;
+  if(syncing){otraVez=true;return}/* lo que se escribió mientras tanto sale enseguida, no en un minuto */
   const gs=S.grupos.filter(g=>g.cloud);if(!gs.length)return;
   syncing=true;let touched=false,err=false;const b0=stable(gs.map(g=>g.cloud));
-  for(const g of gs){try{if(await syncGroup(g))touched=true}catch(e){err=true}}
+  for(const g of gs){try{if(await syncGroup(g))touched=true;g.cloud.err=false}catch(e){err=true;g.cloud.err=true}}
   syncing=false;
   if(touched||stable(gs.map(g=>g.cloud))!==b0)persist(true);
   if(err)dbState=navigator.onLine===false?'offline':'error';
-  if(touched&&!M)render();
+  /* si estás escribiendo, solo se refresca la lista para no cerrar el teclado */
+  if(msgAbierto())msgRefresca();
+  if(touched&&!M&&!(document.activeElement&&document.activeElement.id==='msg_t'))render();
+  if(otraVez){otraVez=false;setTimeout(syncAll,0)}
 }
 async function shareGrupo(g){
   const gid=newCode();
@@ -1746,6 +1795,9 @@ const trivial=s=>!s||s.demo||(!s.items.length&&!s.cards.length&&!s.movs.length&&
 const OWNK='cuentas-al-dia-owner';
 const getOwner=()=>{try{return localStorage.getItem(OWNK)||''}catch(e){return''}};
 const setOwner=u=>{try{if(u)localStorage.setItem(OWNK,u);else localStorage.removeItem(OWNK)}catch(e){}};
+/* la sesión caducó sola: hay datos de una cuenta (o un grupo compartido) y nadie ha iniciado sesión */
+const sesionCerrada=()=>!!(CFG&&!AU&&S&&!S.demo&&(getOwner()||S.grupos.some(g=>g.cloud)));
+const sesionHTML=grupo=>sesionCerrada()?`<div class="mavi"><p><b>Tu sesión se cerró.</b> ${grupo?'Lo que escribas o anotes en este grupo no le llega a nadie hasta que entres con tu cuenta.':'Tus cambios solo se están guardando en este dispositivo.'}</p><button class="btn sm" data-a="login">Iniciar sesión</button></div>`:'';
 function askConflict(){
   return new Promise(res=>{
     openForm({title:'Ya hay datos en este dispositivo',vals:{pick:'cuenta'},saveLabel:'Continuar',
@@ -1770,7 +1822,7 @@ async function cloudPull(){
       if(!trivial(S)&&!trivial(r)&&!own){window.HOLD=true;if(!M)render();usar=await askConflict();window.HOLD=false}
       let take;
       if(usar==='aqui')take=false;else if(usar==='cuenta')take=true;else if(trivial(S))take=true;else if(trivial(r))take=false;else take=(r.updated||0)>(S.updated||0);
-      if(take){S=r;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}else persist(true);
+      if(take){if(S&&!trivial(S)&&(S.updated||0)!==(r.updated||0))guardarUndo('Traer los datos de tu cuenta');S=r;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}else persist(true);
     }else if(S)persist(true);
     setOwner(AU.uid);
     dbState='cloud';
@@ -1798,7 +1850,8 @@ async function doLogout(){
   }
 }
 function loginForm(){
-  openForm({title:'Iniciar sesión',vals:{email:'',pw:''},saveLabel:'Entrar',
+  let correo='';try{correo=localStorage.getItem('cuentas-al-dia-correo')||''}catch(e){}
+  openForm({title:'Iniciar sesión',vals:{email:correo,pw:''},saveLabel:'Entrar',
     note:'Con tu cuenta tus datos se guardan en la nube y se sincronizan entre tus dispositivos.',
     fields:()=>[{k:'email',label:'Correo',type:'email'},{k:'pw',label:'Contraseña',type:'password'},{type:'html',html:'<button type="button" class="link" data-a="resetPw">Olvidé mi contraseña</button>'}],
     save:async v=>{
@@ -1806,6 +1859,8 @@ function loginForm(){
       if(!email||!pw)return 'Escribe tu correo y tu contraseña.';
       const r=await signIn(email,pw);
       if(r.err)return r.err;
+      /* entrar con otra cuenta borra de aquí los datos de la primera: que no pase sin querer */
+      if(getOwner()&&getOwner()!==AU.uid&&v._otra!==email){v._otra=email;signOut();return 'Este dispositivo tiene datos de otra cuenta. Si entras con este correo, se borran de aquí. Si es el correo correcto, toca Entrar otra vez.'}
       closeModal();
       await cloudPull();
       toast('Sesión iniciada');
@@ -1880,6 +1935,8 @@ async function runInvite(){
 function afterAuth(){if(INV)runInvite()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(S&&accrueAll()&&!M)render();if(cloudOn())syncAll()});
 setInterval(()=>{if(!document.hidden&&cloudOn())syncAll()},60000);
+setInterval(()=>{if(!document.hidden&&cloudOn()&&!syncing&&msgAbierto())syncAll()},8000);
+addEventListener('online',()=>{if(S&&cloudOn())persist()});
 
 /* ===== cuentas, comercios, historial, ahorro y alertas ===== */
 const APPV=3;
@@ -3452,6 +3509,7 @@ const ICO_R=[['nom',/nomina|sueldo|salario|quincena|honorario/],['beca',/beca|es
 const ICO_G={'Servicios del hogar':'luz','Renta / casa':'casa','Pago a una persona':'fam','Suscripciones':'subs','Comida':'com','Transporte':'auto','Salud':'sal','Educación':'beca'};
 function icoDe(i){const n=_nn(i.name||''),h=ICO_R.find(x=>x[1].test(n));return h?h[0]:i.tipo==='ingreso'?'din':(i.ref&&ICO_G[i.ref.grupo])||'pag'}
 function marca(i){
+  if(i.kind==='grupo')return avG(i.d.m.id,i.d.m.nombre);
   if(i.kind==='card'){const[a,b]=cardColors(i.ref);return `<span class="mk" style="background:linear-gradient(135deg,${a},${b});color:${isLight(a,b)?'#1B1B1B':'#fff'}" aria-hidden="true">${cardLogo(i.ref)}</span>`}
 return `<span class="mk ${i.tipo==='ingreso'?'in':'gr'}" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24">${ICO[icoDe(i)]}</svg></span>`;
 }
@@ -3492,10 +3550,11 @@ function treintaHTML(){
   return `<button class="t30${mal?' mal':''}" data-a="tab" data-v="pagos"><span><b>En 30 días faltan ${fmt0(-P.min.v)}</b><small>${mal?`Desde ${f?esc(quien)+', ':''}el ${fecha(f?f.d:P.min.d)}`:P.min.d===P.t?`Lo menos que vas a tener: ${fmt0(P.min.v)}`:`Lo más justo: ${fmt0(P.min.v)} el ${fecha(P.min.d)}`}</small></span><span class="pila" aria-hidden="true">${U.slice(0,n).map(x=>marca(x.i)).join('')}${U.length>n?`<span class="mk mas">+${U.length-n}</span>`:''}</span>${ICON.chev}</button>`;
 }
 function aclararHTML(m){
-  const t=m.t,pas=m.pend.filter(i=>i.date<t),ya=m.pend.filter(i=>i.tipo!=='ingreso'&&i.date>=t&&i.date<=addDays(t,2)&&!i.unk&&!(i.kind==='item'&&i.ref.domiciliado));if(!pas.length&&!ya.length)return'';
+  const t=m.t,pas=m.pend.filter(i=>i.date<t),ya=m.pend.filter(i=>i.tipo!=='ingreso'&&i.date>=t&&i.date<=addDays(t,2)&&!i.unk&&!(i.kind==='item'&&i.ref.domiciliado)),gp=pagosG().filter(i=>i.date<=addDays(t,2));if(!pas.length&&!ya.length&&!gp.length)return'';
   const eg=pas.filter(i=>i.tipo!=='ingreso'),ing={};
   pas.filter(i=>i.tipo==='ingreso').forEach(i=>{const id=i.ref&&i.ref.id||i.name;(ing[id]=ing[id]||[]).push(i)});
   const T=[...eg.map(i=>({k:i.key,mk:marca(i),c:i.kind==='card'?cardColors(i.ref)[0]:'',tit:i.kind==='card'?`¿Ya pagaste ${esc(i.ref.nombre)}?`:`¿Ya se pagó ${esc(i.name)}?`,sub:`${i.est?'Unos ':''}${fmt0(i.amount)} · ${i.kind==='card'?'venció':'era'} el ${dshort(i.date)}`,b:`<button class="btn sm" data-a="pay" data-k="${i.key}">Sí, registrarlo</button><button class="btn ghost sm" data-a="omit" data-k="${i.key}">No aplica</button>`})),
+    ...gp.map(i=>({k:i.key,mk:marca(i),c:colG(i.d.m.id),tit:i.date<t?`¿Ya le pagaste a ${esc(i.d.m.nombre)}?`:`${i.date===t?'Hoy':i.date===addDays(t,1)?'Mañana':'Pasado mañana'} toca pagarle a ${esc(i.d.m.nombre)}`,sub:`${fmt0(i.amount)} · ${esc(i.d.g.nombre)}${i.date<t?` · venció el ${dshort(i.date)}`:''}`,b:`<button class="btn sm" data-a="gSaldar" data-g="${i.d.g.id}" data-m="${i.d.m.id}">Pagar</button><button class="btn ghost sm" data-a="gFecha" data-g="${i.d.g.id}" data-m="${i.d.m.id}">Mover fecha</button>`})),
     ...ya.map(i=>({k:i.key,mk:marca(i),c:i.kind==='card'?cardColors(i.ref)[0]:'',tit:`${i.date===t?'Hoy':i.date===addDays(t,1)?'Mañana':'Pasado mañana'} toca ${esc(i.kind==='card'?i.ref.nombre:i.name)}`,sub:`${i.est?'Unos ':''}${fmt0(planMonto(i))}`,b:`<button class="btn sm" data-a="pay" data-k="${i.key}">Ya lo pagué</button><button class="btn ghost sm" data-a="tab" data-v="pagos">Ver el plan</button>`})),
     ...Object.keys(ing).map(id=>{const L=ing[id],x=L[0],tot=L.reduce((a,i)=>a+i.amount,0);return{k:'g:'+id,mk:marca(x),c:'',tit:L.length>1?`¿Te llegaron ${L.length} de ${esc(x.name)}?`:`¿Te llegó ${esc(x.name)}?`,sub:`${fmt0(tot)}${L.length>1?' en total, desde el '+dnice(x.date):' · era el '+dshort(x.date)}`,b:`<button class="btn sm" data-a="aclIng" data-id="${esc(id)}">Contestar</button>`}})];
   const n=T.length,k=(ui.aclI||0)%n,x=T[k],nuevo=aclararHTML.k&&aclararHTML.k!==x.k;aclararHTML.k=x.k;
@@ -3513,22 +3572,20 @@ function aclararIngresos(id){
       commit('Listo, quedó aclarado')}});
 }
 function vHoy(){
-  const m0=metrics(),t=m0.t,gt=groupTotals();
+  const m0=metrics(),t=m0.t;
   /* lo vencido sin confirmar se resta aquí: mientras no se aclare, ese dinero no está libre */
-  const venc=m0.overdue.filter(direct1),vS=S.contarVencidos?0:venc.reduce((a,i)=>a+i.amount,0),m={...m0,comp:m0.comp+vS,libre:m0.libre-vS};
+  const venc=m0.overdue.filter(direct1),gpg=pagosG().filter(i=>i.date<=m0.horizon),vS=(S.contarVencidos?0:venc.reduce((a,i)=>a+i.amount,0))+gpg.reduce((a,i)=>a+i.amount,0),m={...m0,comp:m0.comp+vS,libre:m0.libre-vS};
   const fin=m.nextInc?m.nextInc.date:m.horizon,n=Math.max(1,dnum(m.horizon)-dnum(t)),gd=(+S.gastoDiario||0)*Math.max(0,dnum(m.horizon)-dnum(t));
   const prox=m.out.filter(i=>i.date>=t&&i.date<=m.horizon&&direct1(i));
   const cPal=['#8A978F','#A9B4AD','#C2CBC5'];let cp=0;
-  const col=i=>i.kind==='card'?cardColors(i.ref)[0]:cPal[cp++%3];
-  let P=[...venc.map(i=>({n:i.name+', sin confirmar',v:i.amount,c:col(i)})),...prox.map(i=>({n:`${i.name}, ${rel(i.date)}`,v:i.amount,c:col(i)}))].filter(x=>x.v>0);
+  const col=i=>i.kind==='grupo'?colG(i.d.m.id):i.kind==='card'?cardColors(i.ref)[0]:cPal[cp++%3];
+  let P=[...venc.map(i=>({n:i.name+', sin confirmar',v:i.amount,c:col(i)})),...[...prox,...gpg].sort((a,b)=>a.date<b.date?-1:1).map(i=>({n:`${i.name}, ${rel(i.date)}`,v:i.amount,c:col(i)}))].filter(x=>x.v>0);
   if(P.length>4){const r=P.slice(3);P=[...P.slice(0,3),{n:`${r.length} pagos más`,v:r.reduce((a,x)=>a+x.v,0),c:'#6F7C75'}]}
   if(gd>0)P.push({n:`Gasto diario, ${n} ${n===1?'día':'días'}`,v:gd,c:'var(--ring)'});
   const base=Math.max(S.cash,m.comp,1),alc=m.libre<0?'bad':(m.comp>0&&m.libre<m.comp*.15)?'warn':'good';
   const hasta=m.nextInc?`que te llegue tu ingreso, el ${fechaLarga(fin)}`:`el ${fechaLarga(fin)}`,dia=(m.libre+gd)/n;
   const treinta=treintaHTML(),av=alertas(m0).filter(x=>x.k!=='vencido'&&!(treinta&&x.k==='liquidez'));
-  const names=[];S.grupos.forEach(g=>g.miembros.forEach(mb=>{if(balanceWith(g,mb.id)>.005&&!names.includes(mb.nombre))names.push(mb.nombre)}));
-  const owedSub=gt.owe>0?`Tú debes ${fmt0(gt.owe)}`:names.length?names.slice(0,3).join(', ')+(names.length>3?' y más':''):'Todo saldado';
-  return `<header class="top"><div class="saludo"><h1>Hola${S.nombre?', '+esc(S.nombre):''}</h1><p class="muted">${hoyLargo()}</p></div>${plusBtn('Agregar pago, ingreso o gasto')}</header>
+  return `<header class="top"><div class="saludo"><h1>Hola${S.nombre?', '+esc(S.nombre):''}</h1><p class="muted">${hoyLargo()}</p></div>${plusBtn('Agregar pago, ingreso o gasto')}</header>${sesionHTML()}
   <section class="hero" aria-live="polite">
     <p class="verdict ${alc}">${m.libre<0?'Te faltan':'Puedes gastar'}</p>
     <span class="big ${m.libre<0?'neg':''}">${fmt0(Math.abs(m.libre))}</span>
@@ -3538,10 +3595,9 @@ function vHoy(){
       <dl><div class="t"><dt>Tienes en tus cuentas</dt><dd class="n">${fmt0(S.cash)}</dd></div>${P.map(x=>`<div><dt><i style="background:${x.c}"></i>${esc(x.n)}</dt><dd class="n">−${fmt0(x.v)}</dd></div>`).join('')}</dl></div>
   </section>
   ${aclararHTML(m0)}
-  ${treinta}${gastosHTML(t)}
+  ${treinta}${compartidosHTML()}${gastosHTML(t)}
   ${calHTML(m0)}
   ${av.length?`<section class="lista"><h2>Ten en cuenta</h2>${av.slice(0,3).map(x=>`<button class="nota ${x.tone}" data-a="tab" data-v="${x.go}"><i></i><span>${esc(x.text)}</span>${ICON.chev}</button>`).join('')}</section>`:''}
-  ${S.grupos.length?`<button class="owed" data-a="tab" data-v="grupos"><span><b>${gt.owed>0?'Te deben':'Compartidos'}</b><br><span class="small muted">${esc(owedSub)}${unreadMsgs()?' · '+msgNuevosTxt(unreadMsgs()):''}</span></span><span class="a n ${gt.owed>0?'':'bad'}">${gt.owed>0?fmt0(gt.owed):''}</span>${ICON.chev}</button>`:''}
   ${S.demo?`<div class="demo-b"><span>Datos de ejemplo.</span><span class="chips"><button class="btn sm ghost" data-a="startBlank">En blanco</button></span></div>`:''}`;
 }
 
@@ -3552,6 +3608,7 @@ const planMonto=i=>{const q=(ui.plan||{})[i.key];return q==null?i.amount:q};
 function planCalc(ov){
   const t=todayISO(),fin=addDays(t,PLAN_D),gd=+S.gastoDiario||0,pend=instances(addDays(t,-90),fin).filter(i=>!isDone(i));
   const L=pend.filter(i=>i.date>=t||(i.tipo!=='ingreso'&&direct1(i))).map(i=>({i,d:i.date<t?t:i.date,venc:i.date<t}));
+  pagosG().filter(i=>i.date<=fin).forEach(i=>L.push({i,d:i.date<t?t:i.date,venc:i.date<t}));
   L.sort((a,b)=>a.d!==b.d?(a.d<b.d?-1:1):a.venc!==b.venc?(a.venc?-1:1):(a.i.tipo==='ingreso'?0:1)-(b.i.tipo==='ingreso'?0:1));
   let bal=S.cash,pd=t,min={v:S.cash,d:t},falla=null;
   L.forEach(x=>{const n=dnum(x.d)-dnum(pd);if(n>0){bal-=gd*n;pd=x.d}
@@ -3573,8 +3630,8 @@ function planOpts(i){
 function planFila(x){
   const i=x.i,ing=i.tipo==='ingreso',card=i.kind==='card',ab=card&&ui.planK===i.key,dom=i.kind==='item'&&i.ref.domiciliado&&!ing,hide=dom&&i.date>todayISO();
   const cambio=card&&Math.abs(x.m-i.amount)>.005,via=!x.dir&&!ing?cardOf(i.ref.medio):null;
-  const sub=x.venc?`<span class="bad">Sin confirmar, ${dshort(i.date).replace(/^\S+ /,'')}</span>`:enDias(i.date).replace(/ · en \d+ días$/,'')+(via?` · va a tu ${esc(via.nombre)}`:dom?' · se cobra solo':i.est&&!i.unk&&!cambio?' · aprox.':'');
-  let h=`<div class="pl${x.bal<-.005?' rojo':''}${hide?' nochk':''}">${marca(i)}<button class="rmain" ${card?`data-a="planAbre" data-k="${i.key}" aria-expanded="${ab}"`:`data-a="editinst" data-k="${i.key}"`}><div class="rname">${esc(card?i.ref.nombre:i.name)}</div><div class="rsub">${sub}</div>${cambio?'<span class="camb">Monto cambiado</span>':''}</button><div class="pm"><b class="n ${ing?'in':''}">${i.unk&&!cambio?'por calcular':(ing?'+':'')+fmt0(x.m)}</b>${x.dir?`<small class="n">${x.bal<-.005?'faltan '+fmt0(-x.bal):'quedan '+fmt0(x.bal)}</small>`:''}</div>${hide?'':`<button class="chk" data-a="pay" data-k="${i.key}" aria-label="${ing?'Marcar como recibido':'Marcar como pagado'}: ${esc(i.name)}">${ICON.check}</button>`}</div>`;
+  const G=i.kind==='grupo'?i.d:null,sub=(G?esc(G.g.nombre)+' · ':'')+(x.venc?`<span class="bad">${G?'venció':'Sin confirmar'}, ${dshort(i.date).replace(/^\S+ /,'')}</span>`:enDias(i.date).replace(/ · en \d+ días$/,'')+(via?` · va a tu ${esc(via.nombre)}`:dom?' · se cobra solo':i.est&&!i.unk&&!cambio?' · aprox.':''));
+  let h=`<div class="pl${x.bal<-.005?' rojo':''}${hide?' nochk':''}">${marca(i)}<button class="rmain" ${card?`data-a="planAbre" data-k="${i.key}" aria-expanded="${ab}"`:G?`data-a="gVer" data-g="${G.g.id}"`:`data-a="editinst" data-k="${i.key}"`}><div class="rname">${esc(card?i.ref.nombre:i.name)}</div><div class="rsub">${sub}</div>${cambio?'<span class="camb">Monto cambiado</span>':''}</button><div class="pm"><b class="n ${ing?'in':''}">${i.unk&&!cambio?'por calcular':(ing?'+':'')+fmt0(x.m)}</b>${x.dir?`<small class="n">${x.bal<-.005?'faltan '+fmt0(-x.bal):'quedan '+fmt0(x.bal)}</small>`:''}</div>${hide?'':`<button class="chk" ${G?`data-a="gSaldar" data-g="${G.g.id}" data-m="${G.m.id}"`:`data-a="pay" data-k="${i.key}"`} aria-label="${ing?'Marcar como recibido':'Marcar como pagado'}: ${esc(i.name)}">${ICON.check}</button>`}</div>`;
   if(ab){
     const c=i.ref,op=planOpts(i),resto=r2(i.amount-x.m);
     h+=`<div class="popt"><div class="chips" role="group" aria-label="Cuánto pagarle a ${esc(c.nombre)}">${op.map(([l,v])=>`<button type="button" class="po" data-a="planPon" data-k="${i.key}" data-v="${v}" aria-pressed="${Math.abs(x.m-v)<.005}"><small>${l}</small><b class="n">${fmt0(v)}</b></button>`).join('')}</div>
@@ -4440,7 +4497,7 @@ function vDeuda(){
 const MSG_MAX=400,MSG_KEEP=200;
 const MSG_RAP=['Hola, este pago lo tenemos pendiente.','¿Ya pagaste lo que te toca?','Ya hice mi parte.','Gracias, ya quedó.'];
 const msgsDe=g=>(g.mensajes||[]).slice().sort((a,b)=>a.ts-b.ts);
-const msgNuevos=g=>{const v=g.msgVisto||0;return(g.mensajes||[]).filter(m=>m.autor!=='yo'&&m.ts>v).length};
+const msgNuevos=g=>{const v=g.msgVisto||0;return(g.mensajes||[]).filter(m=>m.autor!=='yo'&&(m.nv||m.ts>v)).length};
 const unreadMsgs=()=>S?S.grupos.reduce((s,g)=>s+msgNuevos(g),0):0;
 const msgNuevosTxt=n=>n===1?'1 mensaje nuevo':n+' mensajes nuevos';
 function msgTime(ts){
@@ -4448,21 +4505,53 @@ function msgTime(ts){
   const hm=d.toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',hour12:false});
   return (iso===t?'hoy':iso===addDays(t,-1)?'ayer':dshort(iso))+' '+hm;
 }
+const msgAbierto=()=>!!document.getElementById('msgl');
+function msgRefresca(){const e=document.getElementById('msgl'),g=e&&S.grupos.find(x=>x.id===e.dataset.g);if(g)e.innerHTML=msgLista(g)}
+/* por qué un mensaje puede no estar llegando */
+function msgAvisos(g){
+  const c=g.cloud,caja=t=>`<div class="mavi">${t}</div>`,inv=`<button class="btn sm" data-a="invitar" data-id="${g.id}">Mandar invitación</button>`;
+  if(c.lost)return caja(`<p><b>Este grupo ya no está en la nube.</b> Lo que escribas aquí no le llega a nadie.</p>`);
+  if(c.otra)return caja('<p><b>Este grupo se abrió con otra cuenta a tu nombre.</b> Tus mensajes le salen a esa cuenta como si fueran suyos. Salte del grupo aquí y vuelve a entrar con el código, eligiendo quién eres.</p>');
+  if(c.n===1)return caja(`<p><b>Nadie más ha entrado a este grupo.</b> Las personas están apuntadas, pero cada quien tiene que abrir la invitación con su cuenta para ver los mensajes.</p>${inv}`);
+  const f=c.dentro?g.miembros.filter(m=>!c.dentro.includes(m.id)):[];
+  if(f.length&&c.n<g.miembros.length+1)return caja(`<p>${f.length===1?`<b>${esc(f[0].nombre)}</b> quizá no ha entrado`:`<b>${f.map(m=>esc(m.nombre)).join(', ')}</b> quizá no han entrado`} al grupo. Hasta que abran la app, no ven los mensajes.</p>${inv}`);
+  return'';
+}
+function msgLista(g){
+  const c=g.cloud,all=msgsDe(g),show=ui.msgAll===g.id?all:all.slice(-12),mx=all.reduce((s,m)=>Math.max(s,m.ts),0),v=g.msgVisto||0;
+  ui.msgNew=ui.msgNew||{};const N=ui.msgNew[g.id]=ui.msgNew[g.id]||new Set();
+  let cambia=false;all.forEach(m=>{if(m.autor!=='yo'&&(m.nv||m.ts>v)){N.add(m.id);cambia=true}if(m.nv)delete m.nv});
+  if(mx>v||mx>(g.visto||0)||cambia){g.msgVisto=Math.max(mx,v);g.visto=Math.max(mx,g.visto||0);setTimeout(()=>{if(S)persist(true)},0)}
+  const en=c.last&&c.last.x||{};
+  const estado=m=>{
+    if(!en[m.id]&&!cloudOn())return '<span class="mno">Sin enviar</span><span>sale cuando inicies sesión</span>';
+    if(!en[m.id])return c.err||c.lost?`<span class="mno">No salió</span><button class="link small" data-a="msgReintenta">Reintentar</button>`:'<span>Enviando…</span>';
+    const q=g.miembros.filter(x=>((c.vis||{})[x.id]||0)>=m.ts);
+    return q.length?`<span class="mvi">Visto${g.miembros.length>1?' por '+q.map(x=>esc(x.nombre)).join(', '):''}</span>`:'<span>Enviado</span>'};
+  const L=show.map(m=>{
+    const mine=m.autor==='yo',nuevo=!mine&&N.has(m.id);
+    return `<div class="msg ${mine?'mine':''} ${nuevo?'new':''}"><div class="mh"><b>${mine?'Tú':esc(gName(g,m.autor))}</b><span>${msgTime(m.ts)}</span>${m.para==='yo'?'<span class="tag ok">Para ti</span>':m.para&&mine?`<span class="tag">Para ${esc(gName(g,m.para))}</span>`:''}${nuevo?'<span class="tag ok">Nuevo</span>':''}</div>${m.refTxt?`<div class="mref">${esc(m.refTxt)}</div>`:''}<p>${esc(m.texto)}</p>${mine?`<div class="mes">${estado(m)}<button class="link small" data-a="delMsg" data-g="${g.id}" data-id="${m.id}">Borrar</button></div>`:''}</div>`;
+  }).join('');
+  return `${all.length>show.length?`<button class="link" data-a="msgTodos" data-g="${g.id}">Ver los anteriores (${all.length-show.length})</button>`:''}${L||'<div class="empty"><b>Aquí pueden dejarse recados</b>Por ejemplo: "este pago lo tenemos pendiente". Todos en el grupo lo ven.</div>'}`;
+}
+/* manda ya y dice la verdad: solo confirma cuando la nube lo recibió */
+async function msgManda(g,id){
+  persist();
+  if(!cloudOn()){toast('Guardado aquí. Inicia sesión para que salga');return}
+  for(let i=0;i<20&&syncing;i++)await new Promise(z=>setTimeout(z,150));
+  syncing=true;let ok=false;
+  try{await syncGroup(g);g.cloud.err=false;ok=!g.cloud.lost&&!!(g.cloud.last.x||{})[id]}catch(e){g.cloud.err=true}
+  syncing=false;persist(true);
+  if(msgAbierto())msgRefresca();
+  toast(ok?(g.cloud.n===1?'Se guardó, pero nadie más ha entrado al grupo':'Mensaje enviado'):navigator.onLine===false?'Sin internet. Sale solo cuando vuelva':'No salió. Toca Reintentar');
+}
 function gMensajesHTML(g){
   if(!g.cloud)return `<section class="sect"><h2>Mensajes</h2><p class="small muted" style="margin:0">Comparte el grupo con un código para dejarse mensajes entre ustedes.</p></section>`;
   ui.msgSince=ui.msgSince||{};ui.msgDraft=ui.msgDraft||{};ui.msgPara=ui.msgPara||{};ui.msgRef=ui.msgRef||{};
-  if(ui.msgSince[g.id]==null)ui.msgSince[g.id]=g.msgVisto||0;
-  const since=ui.msgSince[g.id],all=msgsDe(g),show=ui.msgAll===g.id?all:all.slice(-12);
-  const mx=all.reduce((s,m)=>Math.max(s,m.ts),0);
-  if(mx>(g.msgVisto||0)){g.msgVisto=mx;setTimeout(()=>{if(S)persist(true)},0)}
-  const list=show.map(m=>{
-    const mine=m.autor==='yo',nuevo=!mine&&m.ts>since;
-    return `<div class="msg ${mine?'mine':''} ${nuevo?'new':''}"><div class="mh"><b>${mine?'Tú':esc(gName(g,m.autor))}</b><span>${msgTime(m.ts)}</span>${m.para==='yo'?'<span class="tag ok">Para ti</span>':m.para&&mine?`<span class="tag">Para ${esc(gName(g,m.para))}</span>`:''}${nuevo?'<span class="tag ok">Nuevo</span>':''}</div>${m.refTxt?`<div class="mref">${esc(m.refTxt)}</div>`:''}<p>${esc(m.texto)}</p>${mine?`<button class="link small" data-a="delMsg" data-g="${g.id}" data-id="${m.id}">Borrar</button>`:''}</div>`;
-  }).join('');
+  const all=msgsDe(g),avisos=msgAvisos(g);
   const ref=ui.msgRef[g.id],para=ui.msgPara[g.id]||'';
   return `<section class="sect"><h2>Mensajes<small>${all.length?all.length+(all.length===1?' mensaje':' mensajes'):'ninguno todavía'}</small></h2>
-  ${all.length>show.length?`<button class="link" data-a="msgTodos" data-g="${g.id}">Ver los anteriores (${all.length-show.length})</button>`:''}
-  ${list||'<div class="empty"><b>Aquí pueden dejarse recados</b>Por ejemplo: "este pago lo tenemos pendiente". Todos en el grupo lo ven.</div>'}
+  ${avisos}<div id="msgl" data-g="${g.id}">${msgLista(g)}</div>
   <div class="msgbox">
     ${ref?`<div class="mref">Sobre: ${esc(ref.txt)} <button class="link small" data-a="msgQuitaRef" data-g="${g.id}">Quitar</button></div>`:''}
     <textarea id="msg_t" data-msg="${g.id}" maxlength="${MSG_MAX}" rows="2" placeholder="Escribe un mensaje para el grupo…" aria-label="Mensaje">${esc(ui.msgDraft[g.id]||'')}</textarea>
@@ -4488,7 +4577,7 @@ function msgEnviar(gid){
   g.mensajes.push({id:uid(),autor:'yo',para:ui.msgPara[gid]||'',texto:t,ts,ref:ref?ref.ref:'',refTxt:ref?ref.txt:''});
   if(g.mensajes.length>MSG_KEEP){const old=msgsDe(g).slice(0,g.mensajes.length-MSG_KEEP).map(m=>m.id);g.mensajes=g.mensajes.filter(m=>!old.includes(m.id))}
   g.msgVisto=ts;ui.msgDraft[gid]='';ui.msgRef[gid]=null;ui.msgPara[gid]='';
-  persist();render();toast('Mensaje enviado');
+  const nm=g.mensajes[g.mensajes.length-1].id;render();msgManda(g,nm);
 }
 
 /* ===== hábitos de gasto: cuándo, cuánto y en qué ===== */
@@ -4780,8 +4869,8 @@ function gTextoConciliacion(g,pagos){
   return 'Para quedar a mano: '+pagos.map(p=>`${p.de==='yo'?'yo le pago':gName(g,p.de)+' le paga'} ${fmt(p.monto)} a ${p.a==='yo'?'mí':gName(g,p.a)}`).join('; ')+'.';
 }
 function gCodigoHTML(g){
-  if(!cloudOn())return '';
-  if(g.cloud)return `<section class="gcode"><div><small>Código para invitar</small><b class="nums">${showCode(g.cloud.id)}</b>${g.cloud.lost?'<span style="color:var(--bad);font-size:var(--t4);line-height:var(--l4)">El grupo ya no existe en la nube.</span>':''}</div><div class="gcb"><button class="btn sm" data-a="copyCode" data-c="${g.cloud.id}">Copiar</button><button class="btn ghost sm" data-a="invitar" data-id="${g.id}">Invitar</button></div></section>`;
+  if(!cloudOn())return sesionHTML(true);
+  if(g.cloud)return `<section class="gcode"><div><small>Código para invitar</small><b class="nums">${showCode(g.cloud.id)}</b>${g.cloud.lost?'<span style="color:var(--bad);font-size:var(--t4);line-height:var(--l4)">El grupo ya no está en la nube.</span>':''}</div><div class="gcb"><button class="btn sm" data-a="copyCode" data-c="${g.cloud.id}">Copiar</button><button class="btn ghost sm" data-a="invitar" data-id="${g.id}">Invitar</button></div></section>`;
   return `<section class="gcode"><div><small>Solo tú ves este grupo</small><b style="font-size:var(--t3);line-height:var(--l3)">Compártelo con un código</b></div><div class="gcb"><button class="btn sm" data-a="shareGrupo" data-id="${g.id}">Compartir</button></div></section>`;
 }
 function vGrupo(g){
@@ -4806,7 +4895,7 @@ function vGrupo(g){
     body=`<section class="box" style="padding:8px 16px">${filas||'<div class="empty">Agrega personas al grupo para dividir gastos.</div>'}</section>${conc}`;
   }else if(tab==='gastos'){
     const lista=[...g.gastos.map(x=>({f:x.fecha,k:'g',x})),...g.pagos.map(p=>({f:p.fecha,k:'p',x:p}))].sort((a,b)=>a.f<b.f?1:a.f>b.f?-1:0);
-    body=`<section class="sect" style="margin-top:0">${lista.length?lista.map(({k,x})=>k==='g'?`<div class="row nochk">${rdate(x.fecha)}<button class="rmain" data-a="editGasto" data-g="${g.id}" data-id="${x.id}"><div class="rname">${esc(x.desc)}</div><div class="rsub">${x.pagador==='yo'?'Pagaste tú'+(x.pmedio&&medioName(x.pmedio)?' con '+esc(medioName(x.pmedio)):''):'Pagó '+esc(gName(g,x.pagador))} · ${Object.keys(x.partes).map(id=>`${esc(id==='yo'?'tú':gName(g,id))} ${fmt0(x.partes[id])}`).join(', ')}</div></button><div class="ramt">${fmt(x.monto)}</div>${g.cloud?`<div class="ract"><button class="link" data-a="msgRef" data-g="${g.id}" data-k="g" data-id="${x.id}">Comentar</button></div>`:''}</div>`:`<div class="row nochk">${rdate(x.fecha)}<div class="rmain"><div class="rname">${gFrase(g,x)}</div><div class="rsub"><span class="tag ok">Pago</span>${esc(x.nota||'')}</div></div><div class="ramt in">${fmt(x.monto)}</div><div class="ract"><button class="link" data-a="delPago" data-g="${g.id}" data-id="${x.id}">Quitar</button></div></div>`).join(''):'<div class="empty"><b>Sin gastos todavía</b>Toca "Agregar gasto" para registrar el primero.</div>'}</section>`;
+    body=`<section class="sect" style="margin-top:0">${lista.length?lista.map(({k,x})=>k==='g'?`<div class="row nochk">${rdate(x.fecha)}<button class="rmain" data-a="editGasto" data-g="${g.id}" data-id="${x.id}"><div class="rname">${esc(x.desc)}</div><div class="rsub">${x.pagador==='yo'?'Pagaste tú'+(x.pmedio&&medioName(x.pmedio)?' con '+esc(medioName(x.pmedio)):''):'Pagó '+esc(gName(g,x.pagador))} · ${Object.keys(x.partes).map(id=>`${esc(id==='yo'?'tú':gName(g,id))} ${fmt0(x.partes[id])}`).join(', ')}${x.limite?` · para el ${dshort(x.limite)}`:''}</div></button><div class="ramt">${fmt(x.monto)}</div>${g.cloud?`<div class="ract"><button class="link" data-a="msgRef" data-g="${g.id}" data-k="g" data-id="${x.id}">Comentar</button></div>`:''}</div>`:`<div class="row nochk">${rdate(x.fecha)}<div class="rmain"><div class="rname">${gFrase(g,x)}</div><div class="rsub"><span class="tag ok">Pago</span>${esc(x.nota||'')}</div></div><div class="ramt in">${fmt(x.monto)}</div><div class="ract"><button class="link" data-a="delPago" data-g="${g.id}" data-id="${x.id}">Quitar</button></div></div>`).join(''):'<div class="empty"><b>Sin gastos todavía</b>Toca "Agregar gasto" para registrar el primero.</div>'}</section>`;
   }else if(tab==='msgs'){
     body=gMensajesHTML(g);
   }else{
@@ -4919,7 +5008,7 @@ function pasar(fn,dir,id){
 function isla(){
   let e=$('#isla');if(!e){e=document.createElement('button');e.id='isla';e.type='button';e.dataset.a='isla';document.body.appendChild(e)}
   const big=S&&ui.tab==='hoy'&&$('.hero .big'),ver=!!big&&big.getBoundingClientRect().bottom<0;
-  if(ver&&!e.classList.contains('on'))e.innerHTML=`<span>${esc($('.hero .verdict').textContent)}</span><b class="n">${esc(big.textContent)}</b>`;
+  if(ver)e.innerHTML=`<span>${esc($('.hero .verdict').textContent)}</span><b class="n">${esc(big.textContent)}</b>`;
   e.classList.toggle('on',ver);e.tabIndex=ver?0:-1;e.setAttribute('aria-hidden',!ver);
 }
 addEventListener('scroll',()=>{if(isla.r)return;isla.r=requestAnimationFrame(()=>{isla.r=0;isla()})},{passive:true});
@@ -4958,6 +5047,8 @@ const A={
   gGasto:el=>editGasto(el.dataset.g),
   deshacerReemplazo:()=>deshacerReemplazo(),waDiag:()=>waAbrir(diagTexto()),waCtx:b=>waAbrir(waCtxTexto(b.dataset.ctx||'',b.dataset.msg||'')),copyDiag:()=>{const t=diagTexto();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Detalles copiados'),()=>toast('No pude copiar, usa WhatsApp'))},waAyuda:()=>waAbrir('Hola, tengo una duda o sugerencia sobre Cuentas al Día:\n\n'),
   gSaldar:el=>{closeModal();const g=S.grupos.find(x=>x.id===el.dataset.g),m=el.dataset.m,b=balanceWith(g,m);editPago(g.id,b>0?{de:m,a:'yo',monto:b}:{de:'yo',a:m,monto:-b})},
+  gFecha:el=>fechaG(el.dataset.g,el.dataset.m),gVer:el=>{ui.grupo=el.dataset.g;ui.sub.gtab='cuentas';A.tab({dataset:{v:'grupos'}});ui.grupo=el.dataset.g;if(!pasar.on)render()},
+  gRec:el=>{ui.grupo=el.dataset.g;ui.tab='grupos';A.msgRecordar(el)},
   gRecordar:el=>{closeModal();ui.sub.gtab='msgs';A.msgRecordar(el)},
   gHist:el=>{closeModal();ui.sub.gtab='cuentas';ui.verMiembro=ui.verMiembro===el.dataset.m?null:el.dataset.m;render()},
   gPagoSug:el=>editPago(el.dataset.g,{de:el.dataset.de,a:el.dataset.para,monto:+el.dataset.monto}),
@@ -4967,7 +5058,7 @@ const A={
   habMes:el=>{const nowK=monthKey(todayISO()),k=shiftMonth(ui.habMes||nowK,+el.dataset.d);ui.habMes=k>nowK?nowK:k;render()},
   habSet:el=>{ui.habMes=el.dataset.k;render()},
   patPt:el=>{ui.patI=+el.dataset.i;render()},
-  tab:el=>{const ix=k=>TABS.findIndex(x=>x[0]===k),a=ix(ui.tab),b=ix(el.dataset.v);pasar(()=>{ui.tab=el.dataset.v;ui.det=null;ui.msgSince={};ui.wipe=false;saveUI();render();window.scrollTo(0,0)},a<0?-1:b<0?1:Math.sign(b-a))},
+  tab:el=>{const ix=k=>TABS.findIndex(x=>x[0]===k),a=ix(ui.tab),b=ix(el.dataset.v);pasar(()=>{ui.tab=el.dataset.v;ui.det=null;ui.msgSince={};ui.msgNew={};ui.wipe=false;saveUI();render();window.scrollTo(0,0)},a<0?-1:b<0?1:Math.sign(b-a))},
   mes:el=>{ui.mes=shiftMonth(ui.mes,+el.dataset.d);render()},
   seg:el=>{ui.sub[el.dataset.key]=el.dataset.v;if(el.dataset.key==='mov'&&el.dataset.v==='estado'&&!ST)ST=newST();render()},
   tiraDia:el=>{ui.sel=ui.sel===el.dataset.d?null:el.dataset.d;render()},
@@ -4992,14 +5083,15 @@ const A={
   addMov:()=>editMov(),delMov:el=>delMov(el.dataset.id),
   addGrupo:()=>editGrupo(),editGrupo:el=>editGrupo(el.dataset.id),
   abrirGrupo:el=>{ui.grupo=el.dataset.id;ui.verMiembro=null;render();window.scrollTo(0,0)},
-  grupoBack:()=>{ui.grupo=null;ui.msgSince={};ui.msgAll=null;render()},
+  grupoBack:()=>{ui.grupo=null;ui.msgSince={};ui.msgNew={};ui.msgAll=null;render()},
   msgRapido:el=>{ui.msgDraft=ui.msgDraft||{};const t=ui.msgDraft[el.dataset.g]||'';ui.msgDraft[el.dataset.g]=(t?t+' ':'')+el.dataset.t;render();msgFocus()},
+  msgReintenta:async()=>{toast('Enviando…');await syncAll();if(msgAbierto())msgRefresca()},
   msgSend:el=>msgEnviar(el.dataset.g),
   msgTodos:el=>{ui.msgAll=el.dataset.g;render()},
   msgQuitaRef:el=>{ui.msgRef[el.dataset.g]=null;render()},
   delMsg:el=>{const g=S.grupos.find(x=>x.id===el.dataset.g);if(!g)return;g.mensajes=(g.mensajes||[]).filter(m=>m.id!==el.dataset.id);persist();render()},
   msgRef:el=>{ui.sub.gtab='msgs';const g=S.grupos.find(x=>x.id===el.dataset.g),x=g&&g.gastos.find(y=>y.id===el.dataset.id);if(!x)return;ui.msgRef=ui.msgRef||{};ui.msgDraft=ui.msgDraft||{};ui.msgRef[g.id]={ref:'g:'+x.id,txt:`${x.desc} · ${fmt(x.monto)}`};render();msgFocus()},
-  msgRecordar:el=>{ui.sub.gtab='msgs';const g=S.grupos.find(x=>x.id===el.dataset.g);if(!g)return;const m=g.miembros.find(x=>x.id===el.dataset.m);if(!m)return;const b=balanceWith(g,m.id);ui.msgPara=ui.msgPara||{};ui.msgDraft=ui.msgDraft||{};ui.msgPara[g.id]=m.id;ui.msgDraft[g.id]=`Hola ${m.nombre}, ¿me ayudas con los ${fmt(Math.abs(b))} pendientes? Gracias.`;render();msgFocus()},
+  msgRecordar:el=>{ui.sub.gtab='msgs';const g=S.grupos.find(x=>x.id===el.dataset.g);if(!g)return;const m=g.miembros.find(x=>x.id===el.dataset.m);if(!m)return;const b=balanceWith(g,m.id);ui.msgPara=ui.msgPara||{};ui.msgDraft=ui.msgDraft||{};ui.msgPara[g.id]=m.id;ui.msgDraft[g.id]=`Hola ${m.nombre}, ¿me ayudas con los ${fmt(Math.abs(b))} pendientes${(q=>q?` para el ${dnice(q)}`:'')((deudasG().find(d=>d.g===g&&d.m===m)||{}).due)}? Gracias.`;render();msgFocus()},
   verMiembro:el=>{ui.verMiembro=ui.verMiembro===el.dataset.m?null:el.dataset.m;render()},
   addGasto:el=>editGasto(el.dataset.g),editGasto:el=>editGasto(el.dataset.g,el.dataset.id),
   addPago:el=>editPago(el.dataset.g),delPago:el=>delPago(el.dataset.g,el.dataset.id),
